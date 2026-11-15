@@ -133,6 +133,20 @@ export default function TeacherPortal({ appSettings }: TeacherPortalProps = {}) 
   const [isAutoSaving, setIsAutoSaving] = useState(false);
   const [lastSavedTime, setLastSavedTime] = useState<Date | null>(null);
 
+  // Warn user if closing or refreshing tab while there are uncommitted grade edits in memory
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (dirtyFieldsRef.current.size > 0 || isSaving || isAutoSaving) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [isSaving, isAutoSaving]);
+
   const [selectedLevel, setSelectedLevel] = useState<string>('');
   const [selectedGrade, setSelectedGrade] = useState<string>('');
   const [selectedGroup, setSelectedGroup] = useState<string>('');
@@ -1194,17 +1208,33 @@ export default function TeacherPortal({ appSettings }: TeacherPortalProps = {}) 
             let finalAttendance = remoteGrade.attendance;
             let hasDirty = false;
 
+            // Robust value comparison handling strings vs numbers (e.g. 9.0 vs 9, letters, etc.)
+            const isValueConfirmed = (localVal: any, remoteVal: any) => {
+              if (localVal === '' || localVal === undefined || localVal === null) {
+                return remoteVal === undefined || remoteVal === null || remoteVal === '';
+              }
+              if (remoteVal === undefined || remoteVal === null || remoteVal === '') {
+                return false;
+              }
+              const numLocal = parseFloat(String(localVal));
+              const numRemote = parseFloat(String(remoteVal));
+              if (!isNaN(numLocal) && !isNaN(numRemote)) {
+                return Math.abs(numLocal - numRemote) < 0.001;
+              }
+              return String(remoteVal).toUpperCase().trim() === String(localVal).toUpperCase().trim();
+            };
+
+            const now = Date.now();
             // 1. Check all dirty fields for this student in dirtyFieldsRef (even if set to empty string '')
             for (const [dirtyKey, dirtyEntry] of dirtyFieldsRef.current.entries()) {
+              const isExpired = (now - dirtyEntry.timestamp) > 8000; // Auto-expire after 8s TTL to prevent zombie locks
+
               if (dirtyKey.startsWith(`subj::${studentId}::`)) {
                 const subjName = dirtyKey.slice(`subj::${studentId}::`.length);
                 const remoteVal = remoteGrade.subjects?.[subjName];
-                const isConfirmed = (
-                  (dirtyEntry.value === '' && (remoteVal === undefined || remoteVal === null || remoteVal === '')) ||
-                  (dirtyEntry.value !== '' && String(remoteVal) === String(dirtyEntry.value))
-                );
-                // If confirmed by remote snapshot and grace period passed, release dirty lock
-                if (isConfirmed && Date.now() - dirtyEntry.timestamp > 1200) {
+                const isConfirmed = isValueConfirmed(dirtyEntry.value, remoteVal);
+
+                if ((isConfirmed && now - dirtyEntry.timestamp > 1000) || isExpired) {
                   dirtyFieldsRef.current.delete(dirtyKey);
                 } else {
                   mergedSubjects[subjName] = dirtyEntry.value;
@@ -1213,26 +1243,23 @@ export default function TeacherPortal({ appSettings }: TeacherPortalProps = {}) 
               } else if (dirtyKey.startsWith(`obs::${studentId}::`)) {
                 const subjName = dirtyKey.slice(`obs::${studentId}::`.length);
                 const remoteVal = remoteGrade.subjectObservations?.[subjName] ?? remoteGrade.observations?.[subjName];
-                const isConfirmed = (
-                  (dirtyEntry.value === '' && (remoteVal === undefined || remoteVal === null || remoteVal === '')) ||
-                  (dirtyEntry.value !== '' && String(remoteVal).trim() === String(dirtyEntry.value).trim())
-                );
-                if (isConfirmed && Date.now() - dirtyEntry.timestamp > 1200) {
+                const isConfirmed = isValueConfirmed(dirtyEntry.value, remoteVal);
+
+                if ((isConfirmed && now - dirtyEntry.timestamp > 1000) || isExpired) {
                   dirtyFieldsRef.current.delete(dirtyKey);
                 } else {
                   mergedObs[subjName] = dirtyEntry.value;
                   hasDirty = true;
                 }
-              } else if (dirtyKey === `field::${studentId}::attendance`) {
-                const remoteVal = remoteGrade.attendance;
-                const isConfirmed = (
-                  (dirtyEntry.value === '' && (remoteVal === undefined || remoteVal === null || remoteVal === '')) ||
-                  (dirtyEntry.value !== '' && String(remoteVal) === String(dirtyEntry.value))
-                );
-                if (isConfirmed && Date.now() - dirtyEntry.timestamp > 1200) {
+              } else if (dirtyKey.startsWith(`field::${studentId}::`)) {
+                const fieldName = dirtyKey.slice(`field::${studentId}::`.length) as keyof StudentGrade;
+                const remoteVal = (remoteGrade as any)[fieldName];
+                const isConfirmed = isValueConfirmed(dirtyEntry.value, remoteVal);
+
+                if ((isConfirmed && now - dirtyEntry.timestamp > 1000) || isExpired) {
                   dirtyFieldsRef.current.delete(dirtyKey);
                 } else {
-                  finalAttendance = dirtyEntry.value;
+                  if (fieldName === 'attendance') finalAttendance = dirtyEntry.value;
                   hasDirty = true;
                 }
               }
@@ -1276,6 +1303,8 @@ export default function TeacherPortal({ appSettings }: TeacherPortalProps = {}) 
 
     return () => {
       unsubGrades();
+      dirtyFieldsRef.current.clear();
+      activeInputKeyRef.current = null;
       Object.keys(saveTimeoutRef.current).forEach(k => {
         clearTimeout(saveTimeoutRef.current[k]);
         delete saveTimeoutRef.current[k];
@@ -1835,6 +1864,10 @@ export default function TeacherPortal({ appSettings }: TeacherPortalProps = {}) 
       setLastSavedTime(new Date());
     } catch (err) {
       console.error("Error auto-saving grade:", err);
+      // Auto-release dirty key after 3s on error to prevent permanently freezing state
+      setTimeout(() => {
+        dirtyFieldsRef.current.delete(dirtyKey);
+      }, 3000);
     } finally {
       setIsAutoSaving(false);
     }
@@ -1842,11 +1875,20 @@ export default function TeacherPortal({ appSettings }: TeacherPortalProps = {}) 
 
   const handleGradeBlur = (studentId: string, field: string, isSubject: boolean = false) => {
     const dirtyKey = isSubject ? `subj::${studentId}::${field}` : `field::${studentId}::${field}`;
+    const hadPendingTimeout = Boolean(saveTimeoutRef.current[dirtyKey]);
+    const isDirty = dirtyFieldsRef.current.has(dirtyKey);
+
     activeInputKeyRef.current = null;
     if (saveTimeoutRef.current[dirtyKey]) {
       clearTimeout(saveTimeoutRef.current[dirtyKey]);
       delete saveTimeoutRef.current[dirtyKey];
     }
+
+    // Skip redundant network writes if the user merely tabbed through without modifying
+    if (!hadPendingTimeout && !isDirty) {
+      return;
+    }
+
     const currentGrade = grades[studentId];
     let rawVal = isSubject ? (currentGrade?.subjects?.[field] ?? '') : (currentGrade?.[field as keyof StudentGrade] ?? '');
 
@@ -1854,10 +1896,10 @@ export default function TeacherPortal({ appSettings }: TeacherPortalProps = {}) 
 
     if (isPersonalDev && (rawVal === 0 || rawVal === '0' || (!isNaN(parseFloat(String(rawVal))) && parseFloat(String(rawVal)) < 1))) {
       rawVal = '';
-      handleGradeChange(studentId, field, '', isSubject);
+      dirtyFieldsRef.current.set(dirtyKey, { value: '', timestamp: Date.now() });
     } else if (typeof rawVal === 'string' && rawVal.endsWith('.')) {
       rawVal = rawVal.slice(0, -1);
-      handleGradeChange(studentId, field, rawVal, isSubject);
+      dirtyFieldsRef.current.set(dirtyKey, { value: rawVal, timestamp: Date.now() });
     }
 
     saveSingleGrade(studentId, field, rawVal, isSubject);
@@ -2146,13 +2188,14 @@ export default function TeacherPortal({ appSettings }: TeacherPortalProps = {}) 
           const id = `${student.id}_B${selectedBimestre}_${currentCycleId}`;
           const curBatch = batches[batches.length - 1];
           curBatch.set(doc(db, 'grades', id), {
-            ...currentGrade,
-            subjects: nextSubjects,
-            cycleId: currentCycleId,
-            bimestre: selectedBimestre,
             studentId: student.id,
+            bimestre: selectedBimestre,
+            cycleId: currentCycleId,
             updatedAt: serverTimestamp(),
-            createdBy: userProfile?.id || 'system'
+            createdBy: userProfile?.id || 'system',
+            subjects: {
+              [subjObj ? subjObj.name : subjIdToSync]: valToSet
+            }
           }, { merge: true });
 
           opCount++;
@@ -2210,6 +2253,10 @@ export default function TeacherPortal({ appSettings }: TeacherPortalProps = {}) 
       setLastSavedTime(new Date());
     } catch (err) {
       console.error("Error auto-saving observation:", err);
+      // Auto-release dirty key after 3s on error to prevent permanently freezing state
+      setTimeout(() => {
+        dirtyFieldsRef.current.delete(dirtyKey);
+      }, 3000);
     } finally {
       setIsAutoSaving(false);
     }
@@ -2306,8 +2353,17 @@ export default function TeacherPortal({ appSettings }: TeacherPortalProps = {}) 
         const obsToUpdate: Record<string, any> = {};
         pureAcademicSubjects.forEach(s => {
           if (!isStudentEnrolledInSubject(s, student.id, student.grade)) return;
+          if (isSubjectLockedInPeriod(selectedBimestre, s.id, s.name) && !canBypassLock) {
+            return;
+          }
           const dirtyKey = `obs::${student.id}::${s.name}`;
           const isDirty = dirtyFieldsRef.current.has(dirtyKey);
+
+          // In departmental levels (Secundaria & Prepa), only update modified observations to prevent overwriting peers
+          if (isSecundariaOrPrepa && !isDirty) {
+            return;
+          }
+
           const obsText = (grade?.subjectObservations?.[s.name] ?? grade?.observations?.[s.name] ?? '').trim();
 
           if (obsText) {
@@ -2447,6 +2503,13 @@ export default function TeacherPortal({ appSettings }: TeacherPortalProps = {}) 
           }
           const dirtyKey = `subj::${student.id}::${s.name}`;
           const isDirty = dirtyFieldsRef.current.has(dirtyKey);
+
+          // In departmental levels (Secundaria & Prepa), NEVER rewrite other teachers' unedited subjects
+          // to prevent concurrent teachers from overwriting each other with stale memory data!
+          if (isSecundariaOrPrepa && !isDirty) {
+            return;
+          }
+
           const isDev = s.category === 'Aspectos Formativos' || s.category === 'Desarrollo Personal';
           const val = grade.subjects?.[s.name];
 
