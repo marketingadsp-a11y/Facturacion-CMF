@@ -66,6 +66,7 @@ import CoursesCatalog from '../components/settings/CoursesCatalog';
 import ChargesCatalog from '../components/settings/ChargesCatalog';
 import CriticalZoneManager from '../components/settings/CriticalZoneManager';
 import GradeLocksManager from '../components/settings/GradeLocksManager';
+import DatabaseBackupManager from '../components/settings/DatabaseBackupManager';
 import { loadExampleData } from '../services/exampleDataService';
 import { toast } from 'react-toastify';
 
@@ -102,7 +103,7 @@ export default function Settings() {
   const [cycles, setCycles] = useState<SchoolCycle[]>([]);
   const [loading, setLoading] = useState(true);
   const [saved, setSaved] = useState(false);
-  const [activeTab, setActiveTab] = useState<'general' | 'billing' | 'cycles' | 'users' | 'courses' | 'charges' | 'locks' | 'academic' | 'reception' | 'danger' | 'parentPortal' | 'attendanceLists' | 'teacherPortal'>('general');
+  const [activeTab, setActiveTab] = useState<'general' | 'billing' | 'cycles' | 'users' | 'courses' | 'charges' | 'locks' | 'academic' | 'reception' | 'danger' | 'backup' | 'parentPortal' | 'attendanceLists' | 'teacherPortal'>('general');
   const [appUsers, setAppUsers] = useState<AppUser[]>([]);
   const [gradeLocks, setGradeLocks] = useState<BimestreLock[]>([]);
   const [isUserModalOpen, setIsUserModalOpen] = useState(false);
@@ -579,6 +580,15 @@ export default function Settings() {
             >
               <Lock size={18} className={activeTab === 'locks' ? 'text-amber-400' : 'text-slate-400 group-hover:text-amber-500'} />
               <span className="text-sm font-bold">Bloqueos</span>
+            </button>
+          )}
+          {userProfile?.role === 'Superadministrador' && (
+            <button 
+              onClick={() => setActiveTab('backup')}
+              className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all group ${activeTab === 'backup' ? 'bg-blue-900 text-white shadow-lg' : 'text-slate-600 hover:bg-slate-100'}`}
+            >
+              <Database size={18} className={activeTab === 'backup' ? 'text-blue-300' : 'text-slate-400 group-hover:text-blue-600'} />
+              <span className="text-sm font-bold">Respaldo y Restauración</span>
             </button>
           )}
           {userProfile?.role === 'Superadministrador' && (
@@ -3260,6 +3270,12 @@ export default function Settings() {
                      <ChargesCatalog />
                   </div>
                </div>
+            </div>
+          )}
+
+          {activeTab === 'backup' && userProfile?.role === 'Superadministrador' && (
+            <div className="space-y-8 animate-in fade-in slide-in-from-right-4 duration-500 text-left">
+              <DatabaseBackupManager currentUser={userProfile} />
             </div>
           )}
 

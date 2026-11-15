@@ -99,7 +99,7 @@ service cloud.firestore {
         (isParent() && isChildOfParent(resource.data.studentId) && 
          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['conektaOrderId', 'status', 'paymentMethod', 'updatedAt']))
       );
-      allow delete: if false; // No physical deletes for payments
+      allow delete: if isAuthenticated() && isSuperAdmin();
     }
 
     // Expenses
