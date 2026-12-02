@@ -28,6 +28,7 @@ import {
   Wallet,
   Receipt,
   ClipboardList,
+  ClipboardCheck,
   Activity,
   UserRound,
   Users2,
@@ -219,9 +220,22 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
     { name: 'Control Escolar', path: '/control-escolar', icon: FileBadge, section: 'controlEscolar', action: 'view' },
     { name: 'Prefectura', path: '/prefectura', icon: ShieldCheck, section: 'prefectura', action: 'view' },
     { name: 'Docente', path: '/docentes', icon: Presentation, section: 'grading', action: 'view' },
+    { name: 'Seguimiento', path: '/seguimiento', icon: ClipboardCheck, section: 'seguimiento', action: 'view' },
     { name: 'Gastos', path: '/gastos', icon: TrendingDown, section: 'expenses', action: 'view' },
     { name: 'Ajustes', path: '/ajustes', icon: SlidersHorizontal, section: 'settings', action: 'view' },
   ];
+
+  const canAccessNavItem = (item: { path: string; section: string; action: string }) => {
+    if (item.section === 'seguimiento') {
+      const hasAnyAccess = hasPermission('grading', 'view') || hasPermission('controlEscolar', 'view');
+      if (!hasAnyAccess) return false;
+      if (userProfile?.role === 'Docente' && appSettings?.teacherPortalFeatures?.seguimiento === false) {
+        return false;
+      }
+      return true;
+    }
+    return hasPermission(item.section as any, item.action);
+  };
 
   const isFeatureEnabledForParent = (featureKey: string) => {
     if (!appSettings?.parentPortalFeatures) return true;
@@ -384,7 +398,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
             </button>
 
             <nav className={cn("flex-1 px-3 py-4 space-y-1", isSidebarCollapsed ? "flex flex-col items-center" : "")}>
-              {navItems.filter(item => hasPermission(item.section as any, item.action)).map((item) => (
+              {navItems.filter(canAccessNavItem).map((item) => (
                 <Link
                   key={item.path}
                   to={item.path}
@@ -540,7 +554,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
               </div>
 
               <nav className="flex-1 p-4 space-y-1 overflow-y-auto">
-                {navItems.filter(item => hasPermission(item.section as any, item.action)).map((item) => (
+                {navItems.filter(canAccessNavItem).map((item) => (
                   <Link
                     key={item.path}
                     to={item.path}
@@ -727,6 +741,20 @@ const AppContent = () => {
         element={
           <ProtectedRoute>
             {isParent || !hasPermission('grading', 'view') ? <Navigate to="/" /> : <TeacherPortal appSettings={appSettings} />}
+          </ProtectedRoute>
+        } 
+      />
+      <Route 
+        path="/seguimiento" 
+        element={
+          <ProtectedRoute>
+            {isParent || !(hasPermission('grading', 'view') || hasPermission('controlEscolar', 'view')) ? (
+              <Navigate to="/" />
+            ) : userProfile?.role !== 'Docente' && hasPermission('controlEscolar', 'view') ? (
+              <AcademicControl initialTab="followups" />
+            ) : (
+              <TeacherPortal appSettings={appSettings} initialTab="seguimiento" />
+            )}
           </ProtectedRoute>
         } 
       />

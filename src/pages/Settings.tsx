@@ -56,7 +56,8 @@ import {
   Upload,
   Calculator,
   Link2,
-  UserX
+  UserX,
+  Activity
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { format } from 'date-fns';
@@ -710,8 +711,8 @@ export default function Settings() {
                   <div className="flex items-center gap-2">
                     <span className="text-[10px] font-black uppercase tracking-wider px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 border border-slate-200">
                       {[
-                        'attendance', 'grading', 'activities', 'horario', 'credencial'
-                      ].filter(k => settings?.teacherPortalFeatures?.[k as keyof typeof settings.teacherPortalFeatures] !== false).length} de 5 Visibles
+                        'attendance', 'grading', 'activities', 'seguimiento', 'horario', 'credencial'
+                      ].filter(k => settings?.teacherPortalFeatures?.[k as keyof typeof settings.teacherPortalFeatures] !== false).length} de 6 Visibles
                     </span>
                   </div>
                 </div>
@@ -768,6 +769,7 @@ export default function Settings() {
                             attendance: true,
                             grading: true,
                             activities: true,
+                            seguimiento: true,
                             horario: true,
                             credencial: true
                           };
@@ -810,6 +812,13 @@ export default function Settings() {
                         desc: 'Registro de columnas de actividades, tareas y proyectos ponderados.',
                         badge: 'Evaluación Continua',
                         icon: BookOpen
+                      },
+                      {
+                        key: 'seguimiento',
+                        label: 'Seguimiento del Desempeño',
+                        desc: 'Formulario por áreas (Disciplinar, Académica y Emocional/Social) e historial por alumno.',
+                        badge: 'Tutoría y Desempeño',
+                        icon: Activity
                       },
                       {
                         key: 'horario',
@@ -2622,6 +2631,74 @@ export default function Settings() {
                                     isSubjectAttendanceEnabled ? "bg-white" : "bg-slate-400"
                                   )} />
                                   <span>{isSubjectAttendanceEnabled ? 'Habilitado' : 'Deshabilitado'}</span>
+                                </button>
+                              );
+                            })()}
+                          </div>
+
+                          {/* Seguimiento del Desempeño por Nivel */}
+                          <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div>
+                              <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-0.5 ml-1 flex items-center gap-1.5">
+                                <Activity size={13} className="text-indigo-700" />
+                                Seguimiento del Desempeño por Alumno
+                              </label>
+                              <p className="text-xs text-slate-500 font-medium">
+                                Habilita la pestaña de "Seguimiento" (Áreas Disciplinar, Académica y Emocional/Social) para que los docentes de {level} registren reportes por alumno. (Activo por defecto en todos los niveles).
+                              </p>
+                            </div>
+                            {(() => {
+                              const isSeguimientoEnabled = Boolean(
+                                settings.levelEvaluationConfig?.[level]?.enableSeguimiento ??
+                                (settings.seguimientoLevels !== undefined
+                                  ? settings.seguimientoLevels.includes(level)
+                                  : true)
+                              );
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const nextState = !isSeguimientoEnabled;
+                                    const updated: LevelEvaluationConfig = {
+                                      ...currentConfig,
+                                      enableSeguimiento: nextState
+                                    };
+                                    const newMap = { ...(settings.levelEvaluationConfig || {}) };
+                                    newMap[level] = updated;
+
+                                    const allLevels = settings.academicLevels || ['Preescolar', 'Primaria', 'Secundaria', 'Bachillerato'];
+                                    const currentLevels = settings.seguimientoLevels !== undefined ? settings.seguimientoLevels : allLevels;
+                                    const updatedLevels = nextState
+                                      ? Array.from(new Set([...currentLevels, level]))
+                                      : currentLevels.filter(l => l !== level);
+
+                                    const newSettings: AppSettings = {
+                                      ...settings,
+                                      levelEvaluationConfig: newMap,
+                                      seguimientoLevels: updatedLevels
+                                    };
+
+                                    setSettings(newSettings);
+                                    try {
+                                      await setDoc(doc(db, 'settings', 'general'), newSettings, { merge: true });
+                                      toast.success(`Seguimiento para ${level}: ${nextState ? 'Habilitado' : 'Deshabilitado'}`);
+                                    } catch (e) {
+                                      console.error("Error auto-saving seguimiento config:", e);
+                                      toast.error("Error al guardar la configuración de seguimiento");
+                                    }
+                                  }}
+                                  className={cn(
+                                    "px-3.5 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-2 cursor-pointer border shrink-0",
+                                    isSeguimientoEnabled
+                                      ? "bg-indigo-700 text-white border-indigo-700 shadow-sm shadow-indigo-700/20"
+                                      : "bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200"
+                                  )}
+                                >
+                                  <div className={cn(
+                                    "w-2 h-2 rounded-full",
+                                    isSeguimientoEnabled ? "bg-white" : "bg-slate-400"
+                                  )} />
+                                  <span>{isSeguimientoEnabled ? 'Habilitado' : 'Deshabilitado'}</span>
                                 </button>
                               );
                             })()}

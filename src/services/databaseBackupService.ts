@@ -25,7 +25,8 @@ export const ALL_FIRESTORE_COLLECTIONS = [
   'teacherActivities',
   'reception_visits',
   'substitutions',
-  'bimestreLocks'
+  'bimestreLocks',
+  'student_followups'
 ] as const;
 
 export interface BackupMetadata {

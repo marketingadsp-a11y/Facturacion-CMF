@@ -41,6 +41,32 @@
 //   - role: string (Superadministrador, Administrador, Visor, Cajero)
 //   - permissions: map
 //
+// Collection: student_followups
+// Document ID: auto-generated
+// Fields:
+//   - id: string (optional, max 128)
+//   - cycleId: string (optional, max 128)
+//   - studentId: string (required, 1..128)
+//   - studentName: string (optional, max 200)
+//   - studentLevel: string (optional, max 100)
+//   - studentGrade: string (optional, max 50)
+//   - studentGroup: string (optional, max 50)
+//   - studentMatricula: string (optional, max 64)
+//   - date: string (required, YYYY-MM-DD)
+//   - teacherId: string (required, 1..128)
+//   - createdByUid: string (required == auth.uid on non-admin create, immutable for grading.manage)
+//   - teacherName: string (optional, max 150)
+//   - teacherEmail: string (optional, valid email or empty, max 200)
+//   - subjectId: string (optional, max 128)
+//   - subjectName: string (required, 1..150)
+//   - disciplinar: map (required, scale values 1..3, situacionDisciplinar enum, descripcionSituacion max 2000)
+//   - academica: map (required, scale values 1..3, observaciones max 2000)
+//   - emocionalSocial: map (required, scale values 1..3, requiereTutoria enum, observaciones max 2000)
+//   - riskLevel: string (optional, enum: bajo | medio | alto)
+//   - controlNotes: string (optional, max 2000)
+//   - createdAt: timestamp (optional, immutable on update)
+//   - updatedAt: timestamp (optional)
+//
 // ===============================================================
 
 rules_version = '2';
@@ -51,31 +77,223 @@ service cloud.firestore {
     function isAuthenticated() {
       return request.auth != null;
     }
-    
-    function isSuperAdmin() {
-      return isAuthenticated() && (
-        (request.auth.token.email != null && request.auth.token.email.lower() == "cramonmb@gmail.com") || 
-        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'Superadministrador')
-      );
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
     }
 
     function getUserData() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
+    
+    function isSuperAdmin() {
+      return isAuthenticated() && (
+        ('email' in request.auth.token &&
+         request.auth.token.email is string &&
+         request.auth.token.email.lower() == "cramonmb@gmail.com") || 
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         'role' in getUserData() &&
+         getUserData().role == 'Superadministrador')
+      );
+    }
 
     function isParent() {
-      return isAuthenticated() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && getUserData().role == 'Padre';
+      return isAuthenticated() &&
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+             'role' in getUserData() &&
+             getUserData().role == 'Padre';
+    }
+
+    function hasUserPermissionFlag(userData, section, action) {
+      return 'permissions' in userData &&
+             userData.permissions is map &&
+             section in userData.permissions &&
+             userData.permissions[section] is map &&
+             action in userData.permissions[section] &&
+             userData.permissions[section][action] == true;
     }
 
     function hasPermission(section, action) {
       return isSuperAdmin() || 
              (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-              getUserData().permissions[section][action] == true);
+              hasUserPermissionFlag(getUserData(), section, action));
     }
 
     function isChildOfParent(studentId) {
       let student = get(/databases/$(database)/documents/students/$(studentId)).data;
       return student.parentEmail == request.auth.token.email;
+    }
+
+    function uidUnchanged() {
+      return !('createdByUid' in request.resource.data) ||
+             request.resource.data.createdByUid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return areImmutableFieldsUnchanged(['createdByUid']);
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function validStringLength(data, field, minLen, maxLen) {
+      return field in data &&
+             data[field] is string &&
+             data[field].size() >= minLen &&
+             data[field].size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+             (data[field] is string &&
+              data[field].size() >= minLen &&
+              data[field].size() <= maxLen);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() <= 200 &&
+             email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function createdAtUnchanged() {
+      return !('createdAt' in resource.data) ||
+             ('createdAt' in request.resource.data &&
+              request.resource.data.createdAt == resource.data.createdAt);
+    }
+
+    // Student Followups Domain Validators
+    function isFollowupOwner(data) {
+      return ('createdByUid' in data && data.createdByUid == request.auth.uid) ||
+             ('teacherId' in data && data.teacherId == request.auth.uid) ||
+             ('email' in request.auth.token &&
+              request.auth.token.email is string &&
+              'teacherEmail' in data &&
+              data.teacherEmail == request.auth.token.email.lower());
+    }
+
+    function isValidOptionalFollowupScale(m, field) {
+      return !(field in m) || (m[field] is int && m[field] >= 1 && m[field] <= 3);
+    }
+
+    function isValidFollowupDisciplinar(m) {
+      return m is map &&
+             m.keys().hasOnly([
+               'sigueIndicaciones', 'actitudAdecuada', 'usoCorrectoCelular',
+               'evitaInterrumpir', 'responsabilizaAcciones', 'situacionDisciplinar',
+               'descripcionSituacion'
+             ]) &&
+             isValidOptionalFollowupScale(m, 'sigueIndicaciones') &&
+             isValidOptionalFollowupScale(m, 'actitudAdecuada') &&
+             isValidOptionalFollowupScale(m, 'usoCorrectoCelular') &&
+             isValidOptionalFollowupScale(m, 'evitaInterrumpir') &&
+             isValidOptionalFollowupScale(m, 'responsabilizaAcciones') &&
+             (!('situacionDisciplinar' in m) ||
+              (m.situacionDisciplinar is string &&
+               m.situacionDisciplinar in [
+                 'No', 'Sí, leve', 'Sí, requiere seguimiento', 'Sí, requiere intervención'
+               ])) &&
+             isValidOptionalString(m, 'descripcionSituacion', 0, 2000);
+    }
+
+    function isValidFollowupAcademica(m) {
+      return m is map &&
+             m.keys().hasOnly([
+               'asisteClase', 'participaActivamente', 'trabajoIndividual',
+               'trabajoEquipo', 'trabajosCalidad', 'entregaTiempoForma',
+               'comprendeIndicaciones', 'cumpleMateriales', 'respetaNormasAula',
+               'respetaDocentesCompaneros', 'observaciones'
+             ]) &&
+             isValidOptionalFollowupScale(m, 'asisteClase') &&
+             isValidOptionalFollowupScale(m, 'participaActivamente') &&
+             isValidOptionalFollowupScale(m, 'trabajoIndividual') &&
+             isValidOptionalFollowupScale(m, 'trabajoEquipo') &&
+             isValidOptionalFollowupScale(m, 'trabajosCalidad') &&
+             isValidOptionalFollowupScale(m, 'entregaTiempoForma') &&
+             isValidOptionalFollowupScale(m, 'comprendeIndicaciones') &&
+             isValidOptionalFollowupScale(m, 'cumpleMateriales') &&
+             isValidOptionalFollowupScale(m, 'respetaNormasAula') &&
+             isValidOptionalFollowupScale(m, 'respetaDocentesCompaneros') &&
+             isValidOptionalString(m, 'observaciones', 0, 2000);
+    }
+
+    function isValidFollowupEmocionalSocial(m) {
+      return m is map &&
+             m.keys().hasOnly([
+               'integradoGrupo', 'relacionCompaneros', 'dispuestoTrabajar',
+               'motivado', 'tranquiloEstable', 'cambiosComportamiento',
+               'aisladoDificultades', 'situacionPersonal', 'requiereTutoria',
+               'observaciones'
+             ]) &&
+             isValidOptionalFollowupScale(m, 'integradoGrupo') &&
+             isValidOptionalFollowupScale(m, 'relacionCompaneros') &&
+             isValidOptionalFollowupScale(m, 'dispuestoTrabajar') &&
+             isValidOptionalFollowupScale(m, 'motivado') &&
+             isValidOptionalFollowupScale(m, 'tranquiloEstable') &&
+             isValidOptionalFollowupScale(m, 'cambiosComportamiento') &&
+             isValidOptionalFollowupScale(m, 'aisladoDificultades') &&
+             isValidOptionalFollowupScale(m, 'situacionPersonal') &&
+             (!('requiereTutoria' in m) ||
+              (m.requiereTutoria is string &&
+               m.requiereTutoria in [
+                 'No',
+                 'Conviene observarlo',
+                 'Sí, requiere seguimiento con el tutor',
+                 'Sí, considero que conviene canalizarlo'
+               ])) &&
+             isValidOptionalString(m, 'observaciones', 0, 2000);
+    }
+
+    function isValidStudentFollowup(data) {
+      return hasRequiredFields([
+               'studentId', 'teacherId', 'subjectName', 'date',
+               'disciplinar', 'academica', 'emocionalSocial'
+             ]) &&
+             hasOnlyAllowedFields([
+               'id', 'cycleId', 'studentId', 'studentName', 'studentLevel',
+               'studentGrade', 'studentGroup', 'studentMatricula', 'date',
+               'teacherId', 'createdByUid', 'teacherName', 'teacherEmail',
+               'subjectId', 'subjectName', 'disciplinar', 'academica',
+               'emocionalSocial', 'riskLevel', 'controlNotes', 'createdAt',
+               'updatedAt'
+             ]) &&
+             validStringLength(data, 'studentId', 1, 128) &&
+             validStringLength(data, 'teacherId', 1, 128) &&
+             validStringLength(data, 'subjectName', 1, 150) &&
+             data.date is string &&
+             data.date.size() == 10 &&
+             data.date.matches("^\\d{4}-\\d{2}-\\d{2}$") &&
+             isValidOptionalString(data, 'id', 0, 128) &&
+             isValidOptionalString(data, 'cycleId', 0, 128) &&
+             isValidOptionalString(data, 'studentName', 0, 200) &&
+             isValidOptionalString(data, 'studentLevel', 0, 100) &&
+             isValidOptionalString(data, 'studentGrade', 0, 50) &&
+             isValidOptionalString(data, 'studentGroup', 0, 50) &&
+             isValidOptionalString(data, 'studentMatricula', 0, 64) &&
+             isValidOptionalString(data, 'createdByUid', 0, 128) &&
+             isValidOptionalString(data, 'teacherName', 0, 150) &&
+             (!('teacherEmail' in data) ||
+              (data.teacherEmail is string &&
+               data.teacherEmail.size() <= 200 &&
+               (data.teacherEmail == '' || isValidEmail(data.teacherEmail)))) &&
+             isValidOptionalString(data, 'subjectId', 0, 128) &&
+             (!('riskLevel' in data) ||
+              (data.riskLevel is string && data.riskLevel in ['bajo', 'medio', 'alto'])) &&
+             isValidOptionalString(data, 'controlNotes', 0, 2000) &&
+             (!('createdAt' in data) || data.createdAt is timestamp) &&
+             (!('updatedAt' in data) || data.updatedAt is timestamp) &&
+             isValidFollowupDisciplinar(data.disciplinar) &&
+             isValidFollowupAcademica(data.academica) &&
+             isValidFollowupEmocionalSocial(data.emocionalSocial);
     }
 
     // Students
@@ -179,6 +397,51 @@ service cloud.firestore {
     // Student Attendance Records
     match /student_attendance_records/{recordId} {
       allow read, write: if true;
+    }
+
+    // Student Followups (Seguimiento integral del desempeño por alumno)
+    match /student_followups/{followupId} {
+      allow read: if isAuthenticated() && !isParent() && (
+        isSuperAdmin() ||
+        hasPermission('controlEscolar', 'view') ||
+        (hasPermission('grading', 'view') && isFollowupOwner(resource.data))
+      );
+
+      allow create: if isAuthenticated() && !isParent() &&
+        isValidStudentFollowup(request.resource.data) &&
+        (
+          isSuperAdmin() ||
+          hasPermission('controlEscolar', 'manage') ||
+          (
+            hasPermission('grading', 'manage') &&
+            'createdByUid' in request.resource.data &&
+            request.resource.data.createdByUid == request.auth.uid
+          )
+        );
+
+      allow update: if isAuthenticated() && !isParent() &&
+        isValidStudentFollowup(request.resource.data) &&
+        createdAtUnchanged() &&
+        (
+          isSuperAdmin() ||
+          hasPermission('controlEscolar', 'manage') ||
+          (
+            hasPermission('grading', 'manage') &&
+            isFollowupOwner(resource.data) &&
+            uidNotModified()
+          )
+        );
+
+      allow delete: if isAuthenticated() && !isParent() && (
+        isSuperAdmin() ||
+        hasPermission('controlEscolar', 'manage') ||
+        (hasPermission('grading', 'manage') && isFollowupOwner(resource.data))
+      );
+    }
+
+    // Default deny for all other unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

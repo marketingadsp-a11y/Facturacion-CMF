@@ -4,7 +4,7 @@ import { collection, onSnapshot, updateDoc, doc, serverTimestamp, query, orderBy
 import { db } from '../firebase';
 import { Enrollment, Student, AppSettings, Payment, SchoolCycle, StudentGrade, Subject, AppUser } from '../types';
 import { usePermissions } from '../hooks/usePermissions';
-import { Search, Filter, CheckCircle2, XCircle, Clock, Eye, EyeOff, X, Copy, Check, GraduationCap, MapPin, Phone, Mail, User, Users, ShieldAlert, AlertCircle, Printer, FileDown, Edit2, CreditCard, AlertTriangle, UserRound, Download, BookOpen, Plus, Trash2, Sparkles, Calendar, UserPlus, Image as ImageIcon, ReceiptText, ShieldCheck, FileSpreadsheet, Layers, Link2, MessageSquare, UserCheck } from 'lucide-react';
+import { Activity, Search, Filter, CheckCircle2, XCircle, Clock, Eye, EyeOff, X, Copy, Check, GraduationCap, MapPin, Phone, Mail, User, Users, ShieldAlert, AlertCircle, Printer, FileDown, Edit2, CreditCard, AlertTriangle, UserRound, Download, BookOpen, Plus, Trash2, Sparkles, Calendar, UserPlus, Image as ImageIcon, ReceiptText, ShieldCheck, FileSpreadsheet, Layers, Link2, MessageSquare, UserCheck } from 'lucide-react';
 import { cn, studentMatchesSearch } from '../lib/utils';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
@@ -15,6 +15,7 @@ import RegistrationCodePDF from '../components/RegistrationCodePDF';
 import OfficialListPDF from '../components/OfficialListPDF';
 import StudentObservationsModal from '../components/StudentObservationsModal';
 import BatchBoletasModal from '../components/BatchBoletasModal';
+import AcademicSeguimientoTab from '../components/AcademicSeguimientoTab';
 import { exportAttendanceExcel, exportAttendanceExcelAllGroups } from '../lib/attendanceExcel';
 import { calculateStudentDebts, MONTH_NAMES } from '../lib/paymentUtils';
 import { calculateCURP, STATES, getNextGradeAndLevel } from '../lib/studentUtils';
@@ -22,18 +23,27 @@ import { getLevelEvaluationConfig, gradeToNumeric, formatAverage, getEffectiveSu
 import { sendWelcomeEmail } from '../services/mailService';
 import { toast } from 'react-toastify';
 
-export default function AcademicControl() {
+interface AcademicControlProps {
+  initialTab?: 'enrollments' | 'studentList' | 'subjects' | 'assignments' | 'taes' | 'followups';
+}
+
+export default function AcademicControl({ initialTab }: AcademicControlProps = {}) {
   const { hasPermission, userProfile } = usePermissions();
   const [searchParams] = useSearchParams();
-  const requestedTab = searchParams.get('tab');
-  const defaultTab = (requestedTab === 'enrollments' || requestedTab === 'studentList' || requestedTab === 'subjects' || requestedTab === 'assignments' || requestedTab === 'taes') 
-    ? requestedTab 
+  const requestedTab = searchParams.get('tab') || initialTab || null;
+  const normalizedTabParam = requestedTab === 'seguimientos' ? 'followups' : requestedTab;
+  const defaultTab = (normalizedTabParam === 'enrollments' || normalizedTabParam === 'studentList' || normalizedTabParam === 'subjects' || normalizedTabParam === 'assignments' || normalizedTabParam === 'taes' || normalizedTabParam === 'followups') 
+    ? normalizedTabParam 
     : 'studentList';
-  const [activeTab, setActiveTab] = useState<'enrollments' | 'studentList' | 'subjects' | 'assignments' | 'taes'>(defaultTab);
+  const [activeTab, setActiveTab] = useState<'enrollments' | 'studentList' | 'subjects' | 'assignments' | 'taes' | 'followups'>(defaultTab);
 
   useEffect(() => {
-    if (requestedTab === 'enrollments' || requestedTab === 'studentList' || requestedTab === 'subjects' || requestedTab === 'assignments' || requestedTab === 'taes') {
-      setActiveTab(requestedTab);
+    const t = requestedTab === 'seguimientos' ? 'followups' : requestedTab;
+    if (t === 'enrollments' || t === 'studentList' || t === 'subjects' || t === 'assignments' || t === 'taes' || t === 'followups') {
+      setActiveTab(t);
+      if (t !== 'studentList') {
+        setIsGroupSelectModalOpen(false);
+      }
     }
   }, [requestedTab]);
   const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
@@ -676,8 +686,8 @@ export default function AcademicControl() {
           </h1>
         </div>
         
-        <div className="flex items-center gap-3">
-          <div className="bg-white p-1 rounded-lg border border-slate-200 shadow-sm flex items-center">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="bg-white p-1 rounded-lg border border-slate-200 shadow-sm flex flex-wrap items-center gap-0.5">
             <button
               onClick={() => setActiveTab('enrollments')}
               className={cn(
@@ -734,6 +744,18 @@ export default function AcademicControl() {
             >
               <Sparkles size={11} className={activeTab === 'taes' ? "text-blue-200" : "text-slate-400"} />
               TAES
+            </button>
+            <button
+              onClick={() => setActiveTab('followups')}
+              className={cn(
+                "px-4 py-1.5 rounded text-[10px] font-black uppercase tracking-widest transition-all flex items-center gap-1.5 cursor-pointer",
+                activeTab === 'followups' 
+                  ? "bg-indigo-900 text-white shadow-sm" 
+                  : "text-slate-400 hover:text-indigo-950"
+              )}
+            >
+              <Activity size={11} className={activeTab === 'followups' ? "text-indigo-200" : "text-slate-400"} />
+              Seguimientos
             </button>
           </div>
           {activeTab === 'studentList' && (
@@ -1208,6 +1230,23 @@ export default function AcademicControl() {
           settings={settings}
           availableLevels={availableLevels}
           onGoToSubjects={() => setActiveTab('subjects')}
+        />
+      )}
+
+      {activeTab === 'followups' && (
+        <AcademicSeguimientoTab
+          students={students}
+          subjects={subjects}
+          settings={settings}
+          cycles={cycles}
+          availableLevels={availableLevels}
+          availableGrades={availableGrades}
+          availableGroups={availableGroups}
+          restrictedLevels={restrictedLevels}
+          restrictedGrades={restrictedGrades}
+          restrictedGroups={restrictedGroups}
+          currentCycleId={filterCycleId || settings?.currentCycleId || ''}
+          canManage={isSuperAdmin || hasPermission('controlEscolar', 'manage')}
         />
       )}
 

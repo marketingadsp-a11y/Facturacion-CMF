@@ -353,10 +353,12 @@ export interface AppSettings {
   attendanceListShowNo?: boolean;
   teacherActivitiesLevels?: string[]; // Niveles educativos con registro de actividades habilitado
   subjectAttendanceLevels?: string[]; // Niveles educativos con asistencia por materia (individual) habilitada
+  seguimientoLevels?: string[]; // Niveles educativos con módulo de Seguimiento habilitado
   teacherPortalFeatures?: {
     attendance?: boolean;
     grading?: boolean;
     activities?: boolean;
+    seguimiento?: boolean;
     horario?: boolean;
     credencial?: boolean;
   };
@@ -371,6 +373,7 @@ export interface LevelEvaluationConfig {
   gradingScale?: GradingScale; // 'letters' (Preescolar A, E, ED, RA), 'numeric_10' (0-10), 'numeric_100' (0-100)
   enableActivities?: boolean; // Permite a los docentes registrar columnas de actividades y evaluarlas
   enableSubjectAttendance?: boolean; // Permite pase de lista individual por materia
+  enableSeguimiento?: boolean; // Permite a los docentes registrar seguimiento del desempeño por alumno
   roundAverages?: boolean; // Habilita redondeo estándar de promedios (ej. 9.5 -> 10, 9.4 -> 9.0)
   roundLinkedSubjects?: boolean; // Habilita redondeo en materias que suman a una materia académica (ej. Inglés a Lenguajes)
   attendancePeriodsInReportCard?: number[]; // Periodos donde las inasistencias se suman/muestran en la boleta (ej. [1, 2, 3] o []). Si no incluye el periodo, no cuentan.
@@ -519,4 +522,77 @@ export interface TeacherSubstitution {
   status: 'Pendiente' | 'Confirmada' | 'Realizada';
   createdAt: Timestamp;
 }
+
+export type FollowupScaleValue = 1 | 2 | 3;
+
+export type DisciplinarySituationType =
+  | 'No'
+  | 'Sí, leve'
+  | 'Sí, requiere seguimiento'
+  | 'Sí, requiere intervención';
+
+export type TutoriaNeedType =
+  | 'No'
+  | 'Conviene observarlo'
+  | 'Sí, requiere seguimiento con el tutor'
+  | 'Sí, considero que conviene canalizarlo';
+
+export type FollowupRiskLevel = 'bajo' | 'medio' | 'alto';
+
+export interface StudentFollowup {
+  id: string;
+  cycleId: string;
+  studentId: string;
+  studentName: string;
+  studentLevel: string;
+  studentGrade: string;
+  studentGroup?: string;
+  studentMatricula?: string;
+  date: string; // YYYY-MM-DD
+  teacherId: string;
+  createdByUid?: string;
+  teacherName: string;
+  teacherEmail: string;
+  subjectId: string;
+  subjectName: string;
+  disciplinar: {
+    sigueIndicaciones: FollowupScaleValue;
+    actitudAdecuada: FollowupScaleValue;
+    usoCorrectoCelular: FollowupScaleValue;
+    evitaInterrumpir: FollowupScaleValue;
+    responsabilizaAcciones: FollowupScaleValue;
+    situacionDisciplinar: DisciplinarySituationType;
+    descripcionSituacion?: string;
+  };
+  academica: {
+    asisteClase: FollowupScaleValue;
+    participaActivamente: FollowupScaleValue;
+    trabajoIndividual: FollowupScaleValue;
+    trabajoEquipo: FollowupScaleValue;
+    trabajosCalidad: FollowupScaleValue;
+    entregaTiempoForma: FollowupScaleValue;
+    comprendeIndicaciones: FollowupScaleValue;
+    cumpleMateriales: FollowupScaleValue;
+    respetaNormasAula: FollowupScaleValue;
+    respetaDocentesCompaneros: FollowupScaleValue;
+    observaciones?: string;
+  };
+  emocionalSocial: {
+    integradoGrupo: FollowupScaleValue;
+    relacionCompaneros: FollowupScaleValue;
+    dispuestoTrabajar: FollowupScaleValue;
+    motivado: FollowupScaleValue;
+    tranquiloEstable: FollowupScaleValue;
+    cambiosComportamiento: FollowupScaleValue; // Alerta inversa: 3 = foco de atención
+    aisladoDificultades: FollowupScaleValue;   // Alerta inversa: 3 = foco de atención
+    situacionPersonal: FollowupScaleValue;     // Alerta inversa: 3 = foco de atención
+    requiereTutoria: TutoriaNeedType;
+    observaciones?: string;
+  };
+  riskLevel?: FollowupRiskLevel;
+  controlNotes?: string; // Notas internas opcionales de seguimiento en Control Escolar / Tutoría
+  createdAt: Timestamp;
+  updatedAt?: Timestamp;
+}
+
 

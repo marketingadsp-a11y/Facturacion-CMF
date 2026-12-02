@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { collection, query, where, onSnapshot, doc, setDoc, addDoc, updateDoc, deleteDoc, serverTimestamp, orderBy, getDocs, writeBatch, deleteField } from 'firebase/firestore';
 import { db } from '../firebase';
 import { usePermissions } from '../hooks/usePermissions';
 import { AppUser, Student, StudentGrade, TeacherActivity, Bimestre, Attendance, AttendanceStatus, BimestreLock, Subject, AppSettings, SchoolCycle, ScheduleSlot, TeacherSubstitution } from '../types';
 import { getLevelEvaluationConfig, getPeriodForDate, isAttendanceTrackingSubject, formatAverage, gradeToNumeric, isObservationsLevel, isStudentEnrolledInSubject, isSubjectLockLevel, isSubjectApplicableToGrade } from '../lib/evaluationUtils';
+import { isSeguimientoEnabledForLevel } from '../lib/seguimientoUtils';
 import { 
+  Activity,
   Users, 
   User,
   BookOpen, 
@@ -60,6 +62,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { toast } from 'react-toastify';
 import TeacherCredentialPDF from '../components/TeacherCredentialPDF';
 import TeacherGradesListPDF from '../components/TeacherGradesListPDF';
+import TeacherSeguimientoTab from '../components/TeacherSeguimientoTab';
 
 const DEFAULT_TIME_PERIODS = [
   { label: '1er Periodo', time: '07:30 - 08:20', isBreak: false },
@@ -74,10 +77,29 @@ const DEFAULT_TIME_PERIODS = [
 
 interface TeacherPortalProps {
   appSettings?: AppSettings | null;
+  initialTab?: 'attendance' | 'grading' | 'observations' | 'activities' | 'seguimiento' | 'horario' | 'credencial';
 }
 
-export default function TeacherPortal({ appSettings }: TeacherPortalProps = {}) {
+export default function TeacherPortal({ appSettings, initialTab }: TeacherPortalProps = {}) {
   const { userProfile, hasPermission } = usePermissions();
+  const [searchParams] = useSearchParams();
+  const urlTabParam = searchParams.get('tab');
+  const requestedTab = (urlTabParam || initialTab) as
+    | 'attendance'
+    | 'grading'
+    | 'observations'
+    | 'activities'
+    | 'seguimiento'
+    | 'horario'
+    | 'credencial'
+    | undefined;
+  const validInitialTab =
+    requestedTab &&
+    ['attendance', 'grading', 'observations', 'activities', 'seguimiento', 'horario', 'credencial'].includes(
+      requestedTab
+    )
+      ? requestedTab
+      : 'attendance';
   const [allStudents, setAllStudents] = useState<Student[]>([]);
   const [grades, setGrades] = useState<Record<string, StudentGrade>>({});
   const [allCycleGrades, setAllCycleGrades] = useState<StudentGrade[]>([]);
@@ -95,7 +117,18 @@ export default function TeacherPortal({ appSettings }: TeacherPortalProps = {}) 
   } | null>(null);
   const [justificationReason, setJustificationReason] = useState<string>('');
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'attendance' | 'grading' | 'observations' | 'activities' | 'horario' | 'credencial'>('attendance');
+  const [activeTab, setActiveTab] = useState<'attendance' | 'grading' | 'observations' | 'activities' | 'seguimiento' | 'horario' | 'credencial'>(validInitialTab);
+
+  useEffect(() => {
+    if (
+      requestedTab &&
+      ['attendance', 'grading', 'observations', 'activities', 'seguimiento', 'horario', 'credencial'].includes(
+        requestedTab
+      )
+    ) {
+      setActiveTab(requestedTab);
+    }
+  }, [requestedTab]);
   const [teachers, setTeachers] = useState<AppUser[]>([]);
   const [selectedTeacherId, setSelectedTeacherId] = useState<string>('');
   const [isEditingCredential, setIsEditingCredential] = useState(false);
@@ -577,11 +610,12 @@ export default function TeacherPortal({ appSettings }: TeacherPortalProps = {}) 
   // Auto-prompt group selection modal on initial entry if teacher has access to multiple groups
   useEffect(() => {
     if (loading || !settings) return;
+    if (activeTab === 'seguimiento') return;
     if (accessibleGroupsList.length > 1 && !hasPromptedGroupModalRef.current) {
       hasPromptedGroupModalRef.current = true;
       setIsGroupModalOpen(true);
     }
-  }, [loading, settings, accessibleGroupsList.length]);
+  }, [loading, settings, accessibleGroupsList.length, activeTab]);
 
   const evalConfig = useMemo(() => {
     return getLevelEvaluationConfig(settings, activeLevel);
@@ -627,6 +661,12 @@ export default function TeacherPortal({ appSettings }: TeacherPortalProps = {}) 
   const isAttendanceTabEnabled = settings ? settings.teacherPortalFeatures?.attendance !== false : false;
   const isGradingTabEnabled = settings ? settings.teacherPortalFeatures?.grading !== false : false;
   const isActivitiesTabEnabled = isActivitiesEnabledForCurrentLevel && (settings ? settings.teacherPortalFeatures?.activities !== false : false);
+  const isSeguimientoTabEnabled = settings
+    ? settings.teacherPortalFeatures?.seguimiento !== false &&
+      (availableLevels.length > 0
+        ? availableLevels.some(lvl => isSeguimientoEnabledForLevel(settings, lvl))
+        : isSeguimientoEnabledForLevel(settings, activeLevel))
+    : false;
   const isHorarioTabEnabled = settings ? settings.teacherPortalFeatures?.horario !== false : false;
   const isCredencialTabEnabled = settings ? settings.teacherPortalFeatures?.credencial !== false : false;
   const isObservationsTabEnabled = isObservationsLevel(activeLevel) && hasPermission('grading', 'view');
@@ -639,20 +679,21 @@ export default function TeacherPortal({ appSettings }: TeacherPortalProps = {}) 
       grading: isGradingTabEnabled,
       observations: isObservationsTabEnabled,
       activities: isActivitiesTabEnabled,
+      seguimiento: isSeguimientoTabEnabled,
       horario: isHorarioTabEnabled,
       credencial: isCredencialTabEnabled,
     };
 
     if (!tabMap[activeTab]) {
-      const tabsOrder: Array<'attendance' | 'grading' | 'observations' | 'activities' | 'horario' | 'credencial'> = [
-        'attendance', 'grading', 'observations', 'activities', 'horario', 'credencial'
+      const tabsOrder: Array<'attendance' | 'grading' | 'observations' | 'activities' | 'seguimiento' | 'horario' | 'credencial'> = [
+        'attendance', 'grading', 'observations', 'activities', 'seguimiento', 'horario', 'credencial'
       ];
       const valid = tabsOrder.find(t => tabMap[t]);
       if (valid) {
         setActiveTab(valid);
       }
     }
-  }, [settings, activeTab, isAttendanceTabEnabled, isGradingTabEnabled, isActivitiesTabEnabled, isHorarioTabEnabled, isCredencialTabEnabled]);
+  }, [settings, activeTab, isAttendanceTabEnabled, isGradingTabEnabled, isActivitiesTabEnabled, isSeguimientoTabEnabled, isHorarioTabEnabled, isCredencialTabEnabled]);
 
   const formatShortDate = (dateStr: string) => {
     if (!dateStr) return '';
@@ -3227,12 +3268,12 @@ export default function TeacherPortal({ appSettings }: TeacherPortalProps = {}) 
   }
 
   const hasNoAssignedGroup = userProfile?.role === 'Docente' && (!userProfile.assignedLevel || !userProfile.assignedGrade) && !isMultiGroupTeacher && accessibleGroupsList.length === 0;
-  const isViewingSpecialTab = (activeTab === 'credencial' && isCredencialTabEnabled) || (activeTab === 'horario' && isHorarioTabEnabled);
+  const isViewingSpecialTab = (activeTab === 'credencial' && isCredencialTabEnabled) || (activeTab === 'horario' && isHorarioTabEnabled) || (activeTab === 'seguimiento' && isSeguimientoTabEnabled);
 
   if (hasNoAssignedGroup && !isViewingSpecialTab) {
     return (
       <div className="space-y-6 pb-12">
-        <div className="flex gap-1.5 p-1 bg-slate-100 rounded-md w-fit">
+        <div className="flex flex-wrap gap-1.5 p-1 bg-slate-100 rounded-md w-fit">
           {isAttendanceTabEnabled && (
             <button
               onClick={() => setActiveTab('attendance')}
@@ -3275,6 +3316,17 @@ export default function TeacherPortal({ appSettings }: TeacherPortalProps = {}) 
               )}
             >
               <BookOpen size={14} /> <span>Actividades</span>
+            </button>
+          )}
+          {isSeguimientoTabEnabled && (
+            <button
+              onClick={() => setActiveTab('seguimiento')}
+              className={cn(
+                "px-4 py-1.5 rounded text-[10px] font-black uppercase tracking-widest transition-all flex items-center gap-2",
+                activeTab === 'seguimiento' ? "bg-white text-slate-900 shadow-sm" : "text-slate-400 hover:text-slate-600"
+              )}
+            >
+              <Activity size={14} /> <span>Seguimiento</span>
             </button>
           )}
           {isHorarioTabEnabled && (
@@ -3393,7 +3445,7 @@ export default function TeacherPortal({ appSettings }: TeacherPortalProps = {}) 
         </div>
 
         {/* Group selection filter for admin or multi-group teachers */}
-        {canFilterGroups ? (
+        {activeTab !== 'seguimiento' && (canFilterGroups ? (
           <div className="flex flex-wrap items-center gap-2.5 bg-slate-50 p-2.5 rounded-2xl border border-slate-200 shadow-sm">
             <span className="text-[9px] font-black uppercase text-slate-500 tracking-widest ml-1 flex items-center gap-1">
               <Users size={12} className="text-blue-600" />
@@ -3438,7 +3490,7 @@ export default function TeacherPortal({ appSettings }: TeacherPortalProps = {}) 
               {activeLevel ? `${activeLevel} • ${activeGrade} "${activeGroup}"` : 'Sin asignación'}
             </span>
           </div>
-        )}
+        ))}
         
         
         {(activeTab === 'grading' || activeTab === 'activities' || activeTab === 'observations') && hasPermission('grading', 'manage') && (
@@ -3660,7 +3712,7 @@ export default function TeacherPortal({ appSettings }: TeacherPortalProps = {}) 
       )}
 
       {/* Tabs - Technical Strip */}
-      <div className="flex gap-1.5 p-1 bg-slate-100 rounded-md w-fit">
+      <div className="flex flex-wrap gap-1.5 p-1 bg-slate-100 rounded-md w-fit">
         {isAttendanceTabEnabled && (
           <button
             onClick={() => setActiveTab('attendance')}
@@ -3703,6 +3755,17 @@ export default function TeacherPortal({ appSettings }: TeacherPortalProps = {}) 
             )}
           >
             <BookOpen size={14} /> <span>Actividades</span>
+          </button>
+        )}
+        {isSeguimientoTabEnabled && (
+          <button
+            onClick={() => setActiveTab('seguimiento')}
+            className={cn(
+              "px-4 py-1.5 rounded text-[10px] font-black uppercase tracking-widest transition-all flex items-center gap-2",
+              activeTab === 'seguimiento' ? "bg-white text-slate-900 shadow-sm" : "text-slate-400 hover:text-slate-600"
+            )}
+          >
+            <Activity size={14} /> <span>Seguimiento</span>
           </button>
         )}
         {isHorarioTabEnabled && (
@@ -6426,6 +6489,14 @@ export default function TeacherPortal({ appSettings }: TeacherPortalProps = {}) 
             </div>
           )}
         </div>
+      ) : activeTab === 'seguimiento' ? (
+        <TeacherSeguimientoTab
+          userProfile={userProfile}
+          allStudents={allStudents}
+          subjects={subjects}
+          settings={settings}
+          currentCycleId={currentCycleId}
+        />
       ) : null}
 
       {/* Modal Justificación de Asistencia */}

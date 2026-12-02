@@ -473,7 +473,7 @@ export default function CriticalZoneManager({ cycles, currentCycleId, onRefresh 
         return 40;
       case 'factory_reset': {
         let total = 0;
-        const collections = ['students', 'payments', 'expenses', 'cycles', 'announcements', 'grades', 'attendance', 'reception_visits', 'bimestreLocks', 'enrollments', 'teacherActivities', 'attendance_logs', 'substitutions'];
+        const collections = ['students', 'payments', 'expenses', 'cycles', 'announcements', 'grades', 'attendance', 'reception_visits', 'bimestreLocks', 'enrollments', 'teacherActivities', 'attendance_logs', 'substitutions', 'student_followups'];
         const snaps = await Promise.all(collections.map(c => getDocs(collection(db, c))));
         snaps.forEach(s => { total += s.size; });
         return total;
@@ -775,7 +775,7 @@ export default function CriticalZoneManager({ cycles, currentCycleId, onRefresh 
         }
 
         case 'factory_reset': {
-          const collections = ['students', 'payments', 'expenses', 'cycles', 'announcements', 'grades', 'attendance', 'reception_visits', 'bimestreLocks', 'enrollments', 'teacherActivities', 'attendance_logs', 'substitutions'];
+          const collections = ['students', 'payments', 'expenses', 'cycles', 'announcements', 'grades', 'attendance', 'reception_visits', 'bimestreLocks', 'enrollments', 'teacherActivities', 'attendance_logs', 'substitutions', 'student_followups'];
           for (const coll of collections) {
             const snap = await getDocs(collection(db, coll));
             const ops = snap.docs.map(d => ({
